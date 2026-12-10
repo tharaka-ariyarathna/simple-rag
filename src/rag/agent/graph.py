@@ -11,7 +11,7 @@ The checkpointer saves AgentState per conversation_id (LangGraph's thread_id), s
 between turns. Names never enter the graph: NameResolver replaces them with "candidate N" before the agent runs."""
 import json
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.runnables import Runnable
@@ -25,6 +25,9 @@ SYSTEM_PROMPT_PATH = Path(__file__).resolve().parents[3] / "prompts" / "agent_sy
 TOOL_LIMIT_NOTE = ("You have used the maximum number of tool calls for this turn. Do not call tools. Reply now with "
                    "what you have, and say what is still missing.")
 REPLY_QUESTION, REPLY_RESULTS, REPLY_ANSWER = "question", "results", "answer"
+# Agent conversations live in their own checkpoint namespace: conversations saved by the old ConversationGraph hold a
+# different state shape (ChatState) and cannot be loaded into AgentState, so they stay with the old graph.
+AGENT_THREAD_PREFIX = "agent:"
 
 
 @dataclass
@@ -34,6 +37,7 @@ class AgentReply:
     type: str  # question | results | answer
     criteria: dict | None
     ranking: dict | None
+    candidates: list[dict] = field(default_factory=list)  # the last search's shortlist (the eval reads it)
 
 
 def current_turn(messages: list[AnyMessage]) -> list[AnyMessage]:
@@ -89,14 +93,14 @@ class SkillFinderAgent:
 
     def ask(self, message: str, conversation_id: str | None = None) -> AgentReply:
         conversation_id = conversation_id or str(uuid.uuid4())
-        config = {"configurable": {"thread_id": conversation_id},
+        config = {"configurable": {"thread_id": AGENT_THREAD_PREFIX + conversation_id},
                   # LangGraph's own step limit, a safety net above our tool-call limit (each tool round = 2 steps)
                   "recursion_limit": 2 * self.max_tool_calls + 10}
         before = self.graph.get_state(config).values
         message, clarification, resolved_ids = self.resolve_names(message, before)
         if clarification:  # a name fits several candidates: no LLM call, and the name is not stored
             return AgentReply(conversation_id, clarification, REPLY_QUESTION, before.get("criteria"),
-                              before.get("ranking"))
+                              before.get("ranking"), before.get("candidates", []))
         state = self.graph.invoke({"messages": [HumanMessage(message)], "awaiting_answer": False,
                                    "mentioned_candidates": list(dict.fromkeys(
                                        before.get("mentioned_candidates", []) + resolved_ids))},
@@ -105,7 +109,12 @@ class SkillFinderAgent:
         ranked_now = any(isinstance(m, ToolMessage) and m.name == "rank_candidates"
                          for m in current_turn(state["messages"]))
         kind = REPLY_QUESTION if state.get("awaiting_answer") else REPLY_RESULTS if ranked_now else REPLY_ANSWER
-        return AgentReply(conversation_id, str(reply.content), kind, state.get("criteria"), state.get("ranking"))
+        return AgentReply(conversation_id, str(reply.content), kind, state.get("criteria"), state.get("ranking"),
+                          state.get("candidates", []))
+
+    def state_of(self, conversation_id: str) -> dict:
+        """The saved state of a conversation (empty for an unknown one)."""
+        return self.graph.get_state({"configurable": {"thread_id": AGENT_THREAD_PREFIX + conversation_id}}).values
 
     def resolve_names(self, message: str, state: dict) -> tuple[str, str | None, list[int]]:
         """Names become "candidate N" before anything else sees the message (the cloud LLM, the checkpoint)."""

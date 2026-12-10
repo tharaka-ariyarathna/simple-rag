@@ -11,6 +11,7 @@ async def lifespan(app: FastAPI):
     app.state.conversation_graph = rag_components.conversation_graph
     app.state.candidate_repository = rag_components.candidate_repository
     app.state.match_graph = rag_components.match_graph
+    app.state.agent = rag_components.agent  # None when AGENT_ENABLED=false
     yield
     # Shutdown: release the HTTP clients and the DB pools
     rag_components.close()

@@ -14,7 +14,8 @@ from dotenv import load_dotenv
 from rag.bootstrap import build_rag_components
 from rag.constants import (
     EVAL_WORST_MISSES_SHOWN, MATCHING_CHUNKS_RETRIEVED, MATCHING_CUTOFF, MATCHING_MIN_SIMILARITY,
-    MATCHING_STRATEGY_GRAPH, MATCHING_STRATEGY_WHOLE_JD, MATCH_SHORTLIST_SIZE,
+    DEFAULT_AGENT_LLM_CHAIN, MATCHING_STRATEGY_AGENT, MATCHING_STRATEGY_GRAPH, MATCHING_STRATEGY_WHOLE_JD,
+    MATCH_SHORTLIST_SIZE,
 )
 from rag.evaluation.matching_dataset import load_matching_dataset
 from rag.evaluation.matching_eval import (
@@ -69,6 +70,25 @@ def evaluate_with_match_graph(components, dataset, cutoff: int) -> list[dict]:
     return results
 
 
+def evaluate_with_agent(components, dataset, cutoff: int) -> list[dict]:
+    """The Skill Finder agent given each JD, scored like the others. The ranking is the agent's latest ranking; its
+    shortlist is the candidates its search found. Each JD is a fresh conversation."""
+    results = []
+    for position, (jd_id, jd_text) in enumerate(dataset.jd_texts.items(), start=1):
+        reply = components.agent.ask(jd_text)
+        ranking = reply.ranking or {"candidates": []}
+        judged = [{"candidate_id": c["candidate_id"], "score": c["score"] / 100,
+                   "verdicts": c["verdicts"]} for c in ranking["candidates"]]
+        found = [c["candidate_id"] for c in reply.candidates]
+        sources = components.candidate_repository.sources_by_id(list(set(found) | {c["candidate_id"] for c in judged}))
+        cv_id_by_candidate = {cid: candidate_id_of(source) for cid, source in sources.items()}
+        match_result = {"requirements": ranking.get("requirements", []), "candidates": judged,
+                        "shortlist": found, "whole_jd_order": found}
+        results.append(evaluate_match(jd_id, match_result, cv_id_by_candidate, dataset.labels[jd_id], cutoff))
+        print(f"  {position}/{len(dataset.jd_texts)} {jd_id}: nDCG {results[-1]['score']:.2f}")
+    return results
+
+
 def run_matching_eval(chunks_retrieved: int, cutoff: int, strategy: str = MATCHING_STRATEGY_WHOLE_JD,
                       limit: int | None = None) -> bool:
     load_dotenv()
@@ -85,6 +105,8 @@ def run_matching_eval(chunks_retrieved: int, cutoff: int, strategy: str = MATCHI
             "strategy": strategy,
             "aggregation": "max_chunk_similarity" if strategy == MATCHING_STRATEGY_WHOLE_JD else "llm_judge_score",
             **({"shortlist_size": MATCH_SHORTLIST_SIZE} if strategy == MATCHING_STRATEGY_GRAPH else {}),
+            **({"agent_chain": os.environ.get("AGENT_LLM_CHAIN", DEFAULT_AGENT_LLM_CHAIN)}
+               if strategy == MATCHING_STRATEGY_AGENT else {}),
             "min_similarity": MATCHING_MIN_SIMILARITY,
             "chunks_retrieved": chunks_retrieved,
             "cutoff": cutoff,
@@ -96,7 +118,14 @@ def run_matching_eval(chunks_retrieved: int, cutoff: int, strategy: str = MATCHI
             print("The previous run used a different k, chunk count or JD set, so it is not compared.")
             previous_run = None
 
-        if strategy == MATCHING_STRATEGY_GRAPH:
+        if strategy == MATCHING_STRATEGY_AGENT:
+            if components.agent is None:
+                raise SystemExit("The agent is disabled (AGENT_ENABLED=false): nothing to evaluate.")
+            results = evaluate_with_agent(components, dataset, cutoff)
+            baseline = compute_metrics([
+                evaluate_jd(components.rag_service, jd_id, jd_text, dataset.labels[jd_id], chunks_retrieved, cutoff)
+                for jd_id, jd_text in dataset.jd_texts.items()], cutoff)
+        elif strategy == MATCHING_STRATEGY_GRAPH:
             results = evaluate_with_match_graph(components, dataset, cutoff)
             baseline = compute_metrics([
                 evaluate_jd(components.rag_service, jd_id, jd_text, dataset.labels[jd_id], chunks_retrieved, cutoff)
@@ -129,7 +158,8 @@ if __name__ == "__main__":
     argument_parser.add_argument("--chunks", type=int, default=MATCHING_CHUNKS_RETRIEVED,
                                  help="chunks retrieved per JD before grouping by CV")
     argument_parser.add_argument("--cutoff", type=int, default=MATCHING_CUTOFF, help="k for the metrics")
-    argument_parser.add_argument("--strategy", choices=[MATCHING_STRATEGY_WHOLE_JD, MATCHING_STRATEGY_GRAPH],
+    argument_parser.add_argument("--strategy", choices=[MATCHING_STRATEGY_WHOLE_JD, MATCHING_STRATEGY_GRAPH,
+                                                        MATCHING_STRATEGY_AGENT],
                                  default=MATCHING_STRATEGY_WHOLE_JD)
     argument_parser.add_argument("--limit", type=int, default=None, help="only the first N JDs (LLM quota)")
     arguments = argument_parser.parse_args()

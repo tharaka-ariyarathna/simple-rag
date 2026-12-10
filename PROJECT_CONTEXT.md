@@ -535,3 +535,46 @@ cd src
   - integration tests only on a `*_test` database
   - plan before implementing
   - keep the decision log updated
+
+---
+
+## 16. Skill Finder agent (branch `feature/agentic-skill-finder`)  <!-- keyword: skill finder, agent, agentic -->
+
+**Status (2026-12-10):** the agent is built, wired into the API and unit-tested. It has **not yet been evaluated**
+against the fixed graphs, and the old graphs have **not been deleted**. Full mapping of old code to tools:
+`docs/agentic-migration-map.md`. The agent's prompt: `prompts/agent_system.md`.
+
+**What it is:** one tool-calling LLM node plus one tool node in a loop (`src/rag/agent/graph.py`, `SkillFinderAgent`),
+with the same Postgres checkpointer. It replaces `ConversationGraph` (chat) and `MatchGraph` (`/match`) as the thing
+that serves requests. Names are still resolved to "candidate N" by `NameResolver` *before* the agent runs, so names
+never reach the cloud model or the checkpoint.
+
+**Tools** (`agent/tools.py` plain functions, wrapped for the LLM in `agent/langchain_tools.py`):
+`extract_criteria`, `update_criteria`, `count_matches`, `search_candidates`, `rank_candidates`,
+`get_candidate_detail`, `search_cv_chunks`, `ask_clarification` (≤3 questions, ≤2 rounds, ends the turn).
+`search_candidates` and `rank_candidates` call `MatchGraph`'s own methods, so ranking logic is unchanged.
+
+**State** (`agent/state.py`): `messages`, `criteria` (`SearchCriteria`: role, requirements with must/nice and synonyms,
+`min_total_years`), `jd_text`, `candidates`, `ranking`, `clarification_rounds`, `awaiting_answer`,
+`mentioned_candidates`. Tool-call limit per turn: 12.
+
+**Models** (`agent/model.py`): LangChain `ChatOpenAI` for Groq → OpenRouter → Ollama (`AGENT_LLM_CHAIN`), with
+`.with_fallbacks`. OpenRouter default is now `nvidia/nemotron-3-ultra-550b-a55b:free` (the 3-super free model was
+withdrawn; ultra tested with a real tool call on 2026-12-10). Ollama default is `qwen2.5:7b` (supports tool calling).
+Calls inside tools still use the old `LlmClient` chain.
+
+**API:** with `AGENT_ENABLED` (default true) `POST /chat` returns
+`{reply, type: question|results|answer, criteria, ranking, conversation_id}`; ranked candidates carry `score` 0-100,
+verdicts with quotes, strengths, gaps and `candidate_name` (names added only in the response). `/chat` accepts a
+pasted JD (up to 20,000 chars). `POST /match` is deprecated: it forwards the JD to the agent and returns the same
+shape with a `Deprecation: true` header. `AGENT_ENABLED=false` restores the old `/chat` and `/match` unchanged.
+Agent conversations use thread ids prefixed `agent:` (old checkpoints have a different state shape).
+LLM failures from either chain map to 504 / 503 / 500 through `agent/errors.py`. The agent's own model calls are
+written to `llm_calls` (purpose `agent`) by `agent/ledger_callback.py`.
+
+**Not done yet:**
+- evals: add an `agent` strategy to `run_matching` and compare with whole-JD (nDCG 0.819 on 5 JDs) and `MatchGraph` (0.732)
+- M4: delete `MatchGraph` (as a server), `ConversationGraph`, condenser and router only after the user approves
+- tests for `build_agent` in bootstrap and the integration tests with the agent; `.env.example` entries for
+  `AGENT_ENABLED` and `AGENT_LLM_CHAIN`
+- the decision log doc has no entries for the agentic work yet

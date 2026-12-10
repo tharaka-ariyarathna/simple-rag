@@ -119,6 +119,7 @@ MATCHING_CUTOFF = 10  # metrics are computed on the top 10 CVs
 MATCHING_MIN_SIMILARITY = 0.0  # ranking, not refusing: the live Q&A path keeps MIN_SIMILARITY
 MATCHING_STRATEGY_WHOLE_JD = "whole_jd"  # the whole JD text is used as one search query
 MATCHING_STRATEGY_GRAPH = "match_graph"  # /match: requirements, per-requirement search, shortlist, LLM judge
+MATCHING_STRATEGY_AGENT = "agent"  # the Skill Finder agent, given the whole JD as its first message
 
 # Conversation memory: a follow-up is rewritten into a standalone question before retrieval
 CONVERSATION_HISTORY_MESSAGES = 6  # last messages (questions and answers) the rewriting LLM sees

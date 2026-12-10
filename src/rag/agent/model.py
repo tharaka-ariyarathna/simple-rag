@@ -6,10 +6,12 @@ judging): LlmClient only returns text and cannot call tools."""
 from collections.abc import Mapping
 from langchain_core.runnables import Runnable
 from langchain_openai import ChatOpenAI
+from rag.agent.ledger_callback import LedgerCallbackHandler
 from rag.constants import (
     AGENT_LLM_MAX_RETRIES, CLOUD_LLM_TIMEOUT_SECONDS, DEFAULT_AGENT_LLM_CHAIN, GROQ_BASE_URL, GROQ_MODEL,
     LOCAL_LLM_TIMEOUT_SECONDS, OLLAMA_BASE_URL, OLLAMA_MODEL, OPENROUTER_BASE_URL, OPENROUTER_MODEL,
 )
+from rag.repository.ledger_repository import LedgerRepository
 
 TOOL_CAPABLE_PROVIDERS = ("groq", "openrouter", "ollama")  # gemini has no OpenAI-compatible client here
 
@@ -18,7 +20,8 @@ class AgentModelConfigurationError(Exception):
     """No tool-capable model is configured, or a provider's key is missing."""
 
 
-def chat_model(provider: str, environ: Mapping[str, str]) -> ChatOpenAI:
+def chat_model(provider: str, environ: Mapping[str, str], position: int = 0,
+               callbacks: list | None = None) -> ChatOpenAI:
     def setting(name: str, default: str) -> str:
         return (environ.get(name) or default).strip()
 
@@ -37,8 +40,10 @@ def chat_model(provider: str, environ: Mapping[str, str]) -> ChatOpenAI:
     timeout = LOCAL_LLM_TIMEOUT_SECONDS if provider == "ollama" else CLOUD_LLM_TIMEOUT_SECONDS
     # max_retries: the OpenAI client waits (honouring retry-after) and retries 429s. Slow, but keeps the stronger
     # model instead of falling back at the first rate limit.
+    role = "primary" if position == 0 else f"fallback_{position}"  # as LoggingLlmClient names the chain positions
     return ChatOpenAI(model=model, base_url=base_url, api_key=key, temperature=0, timeout=timeout,
-                      max_retries=AGENT_LLM_MAX_RETRIES)
+                      max_retries=AGENT_LLM_MAX_RETRIES, callbacks=callbacks or None,
+                      metadata={"provider": provider, "role": role, "model": model})
 
 
 def agent_chain_providers(environ: Mapping[str, str]) -> list[str]:
@@ -49,10 +54,14 @@ def agent_chain_providers(environ: Mapping[str, str]) -> list[str]:
     return providers
 
 
-def build_agent_models(tools: list, environ: Mapping[str, str]) -> tuple[Runnable, Runnable]:
+def build_agent_models(tools: list, environ: Mapping[str, str],
+                       ledger_repository: LedgerRepository | None = None) -> tuple[Runnable, Runnable]:
     """(with tools, without tools). Each falls back through the chain in order when a model fails. The one without
-    tools is used once the per-turn tool limit is reached, so the model can only reply."""
-    models = [chat_model(provider, environ) for provider in agent_chain_providers(environ)]
+    tools is used once the per-turn tool limit is reached, so the model can only reply. With a ledger repository,
+    every model call is recorded in llm_calls (purpose "agent")."""
+    callbacks = [LedgerCallbackHandler(ledger_repository)] if ledger_repository is not None else None
+    models = [chat_model(provider, environ, position, callbacks)
+              for position, provider in enumerate(agent_chain_providers(environ))]
 
     def chain(runnables: list[Runnable]) -> Runnable:
         return runnables[0].with_fallbacks(runnables[1:]) if len(runnables) > 1 else runnables[0]

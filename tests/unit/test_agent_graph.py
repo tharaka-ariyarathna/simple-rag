@@ -55,7 +55,7 @@ def test_ask_clarification_ends_the_turn_with_the_questions():
 
     assert reply.type == REPLY_QUESTION and "1. Which cloud?" in reply.reply and "AWS" in reply.reply
     assert len(model.calls) == 1  # no model call after the tool: the graph went to END
-    assert graph.graph.get_state({"configurable": {"thread_id": "c2"}}).values["clarification_rounds"] == 1
+    assert graph.state_of("c2")["clarification_rounds"] == 1
 
 
 def test_a_third_ask_is_refused_and_the_agent_continues():
@@ -118,7 +118,7 @@ def test_names_are_resolved_before_the_agent_and_ambiguous_names_skip_it():
 
     assert model.calls[0][-1].content == "Is candidate 1 strong?"  # the name never reached the model
     assert ambiguous.type == REPLY_QUESTION and len(model.calls) == 1
-    assert graph.graph.get_state({"configurable": {"thread_id": "c7"}}).values["mentioned_candidates"] == [1]
+    assert graph.state_of("c7")["mentioned_candidates"] == [1]
 
 
 def test_earlier_turns_keep_questions_and_final_replies_only():

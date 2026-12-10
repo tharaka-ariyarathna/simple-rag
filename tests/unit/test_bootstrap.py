@@ -97,3 +97,24 @@ class TestQuestionChain:
     def test_cloud_providers_get_a_pause_between_chunks_and_local_only_does_not(self):
         assert question_generation_delay(["openrouter", "ollama"]) == CLOUD_QUESTION_GENERATION_DELAY_SECONDS
         assert question_generation_delay(["ollama"]) == 0
+
+
+class TestSkillFinderAgent:
+    def test_agent_is_on_by_default_and_can_be_switched_off(self):
+        from rag.bootstrap import agent_enabled
+        assert agent_enabled({}) and agent_enabled({"AGENT_ENABLED": "true"})
+        assert not agent_enabled({"AGENT_ENABLED": "false"}) and not agent_enabled({"AGENT_ENABLED": " No "})
+
+    def test_default_agent_chain_is_tool_capable_providers_in_order(self):
+        from rag.agent.model import agent_chain_providers
+        assert agent_chain_providers({}) == ["groq", "openrouter", "ollama"]
+
+    def test_gemini_cannot_be_the_agent_model(self):
+        from rag.agent.model import AgentModelConfigurationError, build_agent_models
+        with pytest.raises(AgentModelConfigurationError):
+            build_agent_models([], {"AGENT_LLM_CHAIN": "gemini", "GEMINI_API_KEY": "k"})
+
+    def test_a_missing_agent_key_fails_at_startup(self):
+        from rag.agent.model import AgentModelConfigurationError, build_agent_models
+        with pytest.raises(AgentModelConfigurationError, match="Missing API key"):
+            build_agent_models([], {"AGENT_LLM_CHAIN": "groq"})

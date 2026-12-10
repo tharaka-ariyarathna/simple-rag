@@ -227,3 +227,20 @@ def test_evals_resolve_names_like_chat_does():
                                                                        {"candidate_ids": [23]})
     assert resolved_search(resolver, "Who knows Go?") == ("Who knows Go?", {})
     assert resolved_search(None, "What does Leah Walsh know?") == ("What does Leah Walsh know?", {})
+
+
+def test_agent_evaluation_scores_its_ranking_and_search_like_the_other_strategies():
+    from rag.agent.graph import AgentReply
+    from rag.evaluation.run_matching import evaluate_with_agent
+    from types import SimpleNamespace
+    ranking = {"requirements": [], "candidates": [{"candidate_id": 1, "score": 80, "verdicts": []}]}
+    reply = AgentReply("c", "x", "results", None, ranking, [{"candidate_id": 1}, {"candidate_id": 2}])
+    components = SimpleNamespace(agent=SimpleNamespace(ask=lambda jd: reply),
+                                 candidate_repository=SimpleNamespace(sources_by_id=lambda ids: {
+                                     1: "C:/cvs/cv_001.pdf", 2: "C:/cvs/cv_002.pdf"}))
+    dataset = SimpleNamespace(jd_texts={"jd_1": "a jd"}, labels={"jd_1": {"cv_001": 2, "cv_002": 0}})
+
+    [result] = evaluate_with_agent(components, dataset, cutoff=2)
+
+    assert [entry["cv"] for entry in result["details"]["top"]] == ["cv_001", "cv_002"]  # judged first, then the rest
+    assert result["details"]["shortlist_recall"] == 1.0
