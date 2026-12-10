@@ -229,3 +229,84 @@ def test_a_failed_requirement_extraction_is_a_503(match_client):
     response = client.post("/match", json={"jd_text": JD})
 
     assert response.status_code == 503 and response.json() == {"detail": REQUIREMENT_EXTRACTION_FAILED_DETAIL}
+
+
+# --- the Skill Finder agent behind /chat and the deprecated /match ------------------------------------------------
+
+import httpx  # noqa: E402
+import openai  # noqa: E402
+from rag.agent.graph import AgentReply  # noqa: E402
+from rag.api.routes import get_agent  # noqa: E402
+
+RANKING = {"requirements": [{"skill": "Spark", "must_have": True, "min_years": None, "synonyms": []}],
+           "candidates": [{"candidate_id": 17, "score": 92, "strengths": ["Spark"], "gaps": [],
+                           "missing_must_haves": [],
+                           "verdicts": [{"requirement": "Spark", "must_have": True, "verdict": "met",
+                                         "evidence": "Spark pipelines"}]}]}
+
+
+class StubAgent:
+    def __init__(self, reply=None, error=None):
+        self.reply = reply or AgentReply("c1", "Candidate 17 is the best fit.", "results",
+                                         {"requirements": [{"name": "Spark", "kind": "must"}]}, RANKING)
+        self.error = error
+        self.calls = []
+
+    def ask(self, message, conversation_id=None):
+        self.calls.append((message, conversation_id))
+        if self.error:
+            raise self.error
+        return self.reply
+
+
+@pytest.fixture
+def agent_client():
+    def install(agent):
+        app.dependency_overrides[get_agent] = lambda: agent
+        app.dependency_overrides[get_conversation_graph] = lambda: None  # the old graphs are not used with an agent
+        app.dependency_overrides[get_match_graph] = lambda: None
+        app.dependency_overrides[get_candidate_repository] = lambda: StubNames({17: "Ines Brooks"})
+        return TestClient(app)
+    yield install
+    app.dependency_overrides.clear()
+
+
+def test_chat_with_the_agent_returns_results_with_names_put_back(agent_client):
+    agent = StubAgent()
+
+    body = agent_client(agent).post("/chat", json={"question": "Best person for Spark?", "conversation_id": "c1"}).json()
+
+    assert agent.calls == [("Best person for Spark?", "c1")]
+    assert body["type"] == "results" and body["conversation_id"] == "c1"
+    assert body["reply"] == "Ines Brooks (Candidate 17) is the best fit."
+    assert body["ranking"]["candidates"][0]["candidate_name"] == "Ines Brooks"
+    assert body["criteria"]["requirements"][0]["name"] == "Spark"
+
+
+def test_chat_with_the_agent_accepts_a_pasted_job_description(agent_client):
+    agent = StubAgent()
+
+    response = agent_client(agent).post("/chat", json={"question": "We need Spark. " * 400})
+
+    assert response.status_code == 200 and len(agent.calls[0][0]) > 1000  # beyond the old question limit
+
+
+@pytest.mark.parametrize("error, status_code, detail", [
+    (openai.APITimeoutError(request=httpx.Request("POST", "http://llm")), 504, LLM_TIMEOUT_DETAIL),
+    (LlmUnavailableError("down"), 503, LLM_UNAVAILABLE_DETAIL),
+    (LlmConfigurationError("bad key"), 500, INTERNAL_ERROR_DETAIL),
+])
+def test_agent_failures_map_to_a_status_with_a_generic_message(agent_client, error, status_code, detail):
+    response = agent_client(StubAgent(error=error)).post("/chat", json={"question": "q"})
+
+    assert response.status_code == status_code and response.json() == {"detail": detail}
+
+
+def test_match_is_deprecated_and_sends_the_jd_to_the_agent(agent_client):
+    agent = StubAgent()
+
+    response = agent_client(agent).post("/match", json={"jd_text": JD, "top_n": 3})
+
+    assert response.status_code == 200 and response.headers["Deprecation"] == "true"
+    assert agent.calls[0][0].startswith(JD) and "top 3 candidates" in agent.calls[0][0]
+    assert response.json()["type"] == "results"

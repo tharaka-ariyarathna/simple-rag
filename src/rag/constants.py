@@ -65,9 +65,9 @@ QUESTION_LLM_COOLDOWN_SECONDS = 900
 GROQ_BASE_URL = "https://api.groq.com/openai/v1"
 GROQ_MODEL = "openai/gpt-oss-120b"
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
-OPENROUTER_MODEL = "nvidia/nemotron-3-super-120b-a12b:free"
+OPENROUTER_MODEL = "nvidia/nemotron-3-ultra-550b-a55b:free"  # the 3-super free version was withdrawn (404)
 OLLAMA_BASE_URL = "http://localhost:11434"
-OLLAMA_MODEL = "llama3.2:3b"
+OLLAMA_MODEL = "qwen2.5:7b"  # supports tool calling, unlike llama3.2:3b
 GEMINI_MODEL = "gemini-3.8-flash"  # not in the default chain; add "gemini" to ANSWER_LLM_CHAIN to use it
 GEMINI_BASE_URL = "https://generativelanguage.googleapis.com"
 CLOUD_LLM_TIMEOUT_SECONDS = 60
@@ -119,6 +119,7 @@ MATCHING_CUTOFF = 10  # metrics are computed on the top 10 CVs
 MATCHING_MIN_SIMILARITY = 0.0  # ranking, not refusing: the live Q&A path keeps MIN_SIMILARITY
 MATCHING_STRATEGY_WHOLE_JD = "whole_jd"  # the whole JD text is used as one search query
 MATCHING_STRATEGY_GRAPH = "match_graph"  # /match: requirements, per-requirement search, shortlist, LLM judge
+MATCHING_STRATEGY_AGENT = "agent"  # the Skill Finder agent, given the whole JD as its first message
 
 # Conversation memory: a follow-up is rewritten into a standalone question before retrieval
 CONVERSATION_HISTORY_MESSAGES = 6  # last messages (questions and answers) the rewriting LLM sees
@@ -175,3 +176,9 @@ NICE_TO_HAVE_WEIGHT = 1.0
 VERDICT_POINTS = {"met": 1.0, "partial": 0.5, "not_found": 0.0}
 MUST_HAVE_CAP = 0.5  # a candidate missing any must-have scores at most this, however strong the rest is
 MATCH_REQUEST_PREVIEW_CHARS = 300  # how much of the JD is kept in the conversation history after a match
+
+# Skill Finder agent (rag.agent)
+DEFAULT_AGENT_LLM_CHAIN = "groq,openrouter,ollama"  # tool-calling models only; override with AGENT_LLM_CHAIN
+AGENT_MAX_TOOL_CALLS_PER_TURN = 12  # then the agent must answer with what it has
+AGENT_HISTORY_MESSAGES = 6  # earlier questions and replies the agent sees; criteria and results come from state
+AGENT_LLM_MAX_RETRIES = 6  # a rate-limited (429) cloud call waits and retries before the next model is tried

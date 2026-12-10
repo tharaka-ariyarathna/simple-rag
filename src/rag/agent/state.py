@@ -38,4 +38,5 @@ class AgentState(TypedDict, total=False):
     candidates: list[dict]  # last search: shortlist order, ids + which requirements found each one
     ranking: dict | None  # last rank_candidates output
     clarification_rounds: int  # reset whenever a search succeeds
+    awaiting_answer: bool  # set by ask_clarification: the turn ends with questions to the user
     mentioned_candidates: list[int]  # ids the conversation referred to, for name resolution

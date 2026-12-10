@@ -1,9 +1,12 @@
-from typing import Annotated
+from typing import Annotated, Literal
 from pydantic import BaseModel, Field, StringConstraints
+from rag.agent.state import SearchCriteria
 from rag.constants import CONVERSATION_ID_MAX_LENGTH, JD_MAX_LENGTH, MATCH_TOP_N_DEFAULT, MATCH_TOP_N_MAX, QUESTION_MAX_LENGTH, FOLDER_MAX_LENGTH, TOP_K_MAX, RETRIEVAL_TOP_K
 
 # Whitespace is stripped before the length check, so "   " is rejected as empty
-QuestionText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=QUESTION_MAX_LENGTH)]
+# /chat also takes a pasted job description, so the schema allows JD_MAX_LENGTH; the old (agent-off) chat still
+# enforces QUESTION_MAX_LENGTH in the route
+QuestionText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=JD_MAX_LENGTH)]
 FolderName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=FOLDER_MAX_LENGTH)]
 ConversationId = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1,
                                                   max_length=CONVERSATION_ID_MAX_LENGTH)]
@@ -74,3 +77,28 @@ class MatchResponse(BaseModel):
     requirements: list[RequirementResponse]
     min_total_years: float | None
     candidates: list[MatchCandidateResponse]
+
+
+# --- Skill Finder agent: the response of /chat (and of the deprecated /match) when the agent is enabled ----------
+
+class RankedCandidateResponse(BaseModel):
+    candidate_id: int
+    candidate_name: str | None  # added by the API: the agent and its tools only saw the id
+    score: int  # 0-100
+    verdicts: list[VerdictResponse]
+    strengths: list[str]  # requirements met, must-haves first
+    gaps: list[str]  # requirements not met, must-haves first
+    missing_must_haves: list[str]
+
+
+class RankingResponse(BaseModel):
+    requirements: list[RequirementResponse]
+    candidates: list[RankedCandidateResponse]
+
+
+class AgentChatResponse(BaseModel):
+    reply: str  # what to show the user; "candidate N" is followed by the name where the id is known
+    type: Literal["question", "results", "answer"]  # the agent asked questions / ranked candidates / answered
+    criteria: SearchCriteria | None  # the working search criteria, kept across turns
+    ranking: RankingResponse | None  # the latest ranking, kept until the criteria change
+    conversation_id: str  # send it back to continue

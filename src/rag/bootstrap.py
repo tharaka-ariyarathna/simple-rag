@@ -18,6 +18,10 @@ from rag.llm.logging_client import LoggingLlmClient
 from rag.llm.ollama_client import OllamaLlmClient
 from rag.llm.openai_compatible_client import OpenAiCompatibleLlmClient
 from rag.llm.retrying_client import RetryingLlmClient
+from rag.agent.graph import SkillFinderAgent
+from rag.agent.langchain_tools import build_tools
+from rag.agent.model import build_agent_models
+from rag.agent.tools import SkillFinderTools
 from rag.memory.condenser import QuestionCondenser
 from rag.memory.conversation_graph import ConversationGraph
 from rag.memory.follow_up import FollowUpRouter
@@ -60,6 +64,7 @@ class RagComponents:
     checkpoint_pool: ConnectionPool
     candidate_repository: CandidateRepository
     match_graph: MatchGraph
+    agent: SkillFinderAgent | None = None  # None when AGENT_ENABLED=false: /chat and /match use the old graphs
 
     def close(self) -> None:
         self.llm_client.close()
@@ -185,6 +190,23 @@ def build_checkpointer(database_url: str) -> tuple[PostgresSaver, ConnectionPool
     return checkpointer, pool
 
 
+def agent_enabled(environ: Mapping[str, str]) -> bool:
+    """AGENT_ENABLED (default true). false keeps the old graphs serving /chat and /match, until they are deleted."""
+    return setting(environ, "AGENT_ENABLED", "true").lower() not in ("false", "0", "no", "off")
+
+
+def build_agent(rag_service: RagService, candidate_repository: CandidateRepository, match_graph: MatchGraph,
+                llm_client: LlmClient, checkpointer, ledger_repository: LedgerRepository,
+                environ: Mapping[str, str]) -> SkillFinderAgent:
+    """The Skill Finder agent. Its tools run MatchGraph's own methods and use the answer chain (llm_client) for the
+    LLM calls inside them; the agent's own tool-calling model chain comes from AGENT_LLM_CHAIN. A missing key fails
+    startup, like the answer chain does."""
+    skill_tools = SkillFinderTools(rag_service, candidate_repository, RequirementExtractor(llm_client), match_graph)
+    tools = build_tools(skill_tools)
+    model, answer_model = build_agent_models(tools, environ, ledger_repository)
+    return SkillFinderAgent(model, answer_model, tools, checkpointer, resolver=NameResolver(candidate_repository))
+
+
 def build_rag_components() -> RagComponents:
     """Composition root: reads .env and wires DB pool, embedding model and LLM clients into RagService, once."""
     load_dotenv()
@@ -207,11 +229,13 @@ def build_rag_components() -> RagComponents:
     conversation_graph = ConversationGraph(rag_service, QuestionCondenser(llm_client), checkpointer,
                                            resolver=NameResolver(candidate_repository),
                                            router=FollowUpRouter(llm_client))
+    match_graph = MatchGraph(rag_service, candidate_repository, RequirementExtractor(llm_client),
+                             CandidateJudge(llm_client))
+    agent = (build_agent(rag_service, candidate_repository, match_graph, llm_client, checkpointer,
+                         ledger_repository, os.environ) if agent_enabled(os.environ) else None)
     return RagComponents(rag_service=rag_service, database=database, llm_client=llm_client,
                          conversation_graph=conversation_graph, checkpoint_pool=checkpoint_pool,
-                         candidate_repository=candidate_repository,
-                         match_graph=MatchGraph(rag_service, candidate_repository, RequirementExtractor(llm_client),
-                                                CandidateJudge(llm_client)))
+                         candidate_repository=candidate_repository, match_graph=match_graph, agent=agent)
 
 
 def build_question_generation_components() -> QuestionGenerationComponents:
