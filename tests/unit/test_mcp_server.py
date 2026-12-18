@@ -63,6 +63,34 @@ def test_answer_question_returns_the_answer_as_a_dict_and_marks_the_entry_point(
     assert service.calls == [("answer", "who?", None, 5, "mcp")]
 
 
+def test_find_candidates_prompt_embeds_the_job_description_and_top_n():
+    text = server.find_candidates("  Senior AWS engineer, 5 years.  ", top_n=3)
+
+    assert "Senior AWS engineer, 5 years." in text
+    assert "Give the top 3 candidates" in text
+    assert "search_documents" in text
+    assert "Use candidate_id only" in text
+
+
+def test_find_candidates_prompt_default_top_n_is_five():
+    assert "Give the top 5 candidates" in server.find_candidates("AWS engineer")
+
+
+def test_summarise_candidate_prompt_filters_on_the_given_id():
+    text = server.summarise_candidate("cand-42", "Python\nAWS")
+
+    assert "candidate cand-42" in text
+    assert "exactly cand-42" in text
+    assert "Python\nAWS" in text
+    assert "say not found" in text
+
+
+def test_prompts_are_registered_on_the_server():
+    names = {prompt.name for prompt in server.mcp_server._prompt_manager.list_prompts()}
+
+    assert {"find_candidates", "summarise_candidate"} <= names
+
+
 @pytest.mark.parametrize("error, message", [
     (LlmTimeoutError("internal detail"), LLM_TIMEOUT_DETAIL),
     (LlmUnavailableError("internal detail"), LLM_UNAVAILABLE_DETAIL),
