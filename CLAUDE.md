@@ -1,5 +1,6 @@
 # Simple RAG / Skill Finder
 
+For the Skill Finder agent (status, implementation, evals, next steps) read `docs/skill-finder.md`.
 Read `PROJECT_CONTEXT.md` first: it describes the whole project (ingestion, retrieval, chat, matching, PII rules,
 evals, tests, how to run). Section 16 covers the **Skill Finder agent** (agentic version of /chat and /match).
 The agent migration plan is in `docs/agentic-migration-map.md`; its prompt is `prompts/agent_system.md`.

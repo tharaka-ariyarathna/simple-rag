@@ -21,7 +21,10 @@ to learn production RAG patterns, LangGraph and LangChain. It has:
   CV quotes as evidence, and gaps.
 - **`DELETE /candidates/{id}`**: remove a candidate with all its chunks and embeddings.
 - **An MCP server** (streamable HTTP, `127.0.0.1:8001/mcp`) with the tools `list_folders`, `search_documents` and
-  `answer_question`. It is stateless and returns candidate ids, never names.
+  `answer_question`, and two prompts: `find_candidates` (ranks candidates for a job description) and
+  `summarise_candidate` (checks one `candidate_id` against a list of requirements). The prompts are templates that
+  use `search_documents`; they do not call the Skill Finder's ranking code. It is stateless and returns candidate
+  ids, never names.
 - **An evaluation suite**: retrieval, unanswerable/refusal, JD→CV matching (whole JD and the `/match` graph), and
   synthetic question generation.
 
@@ -466,7 +469,7 @@ docker start rag-db                                   # Postgres + pgvector
 cd src
 ../.venv/Scripts/python.exe -m rag.indexing.indexing_pipeline   # ingest (incremental)
 ../.venv/Scripts/python.exe -m uvicorn rag.api.main:app --port 8000
-../.venv/Scripts/python.exe -m rag.mcp_server.server            # MCP on 127.0.0.1:8001/mcp
+../.venv/Scripts/python.exe -m rag.mcp_server.server            # MCP on 127.0.0.1:8001/mcp (needs rag-db running; startup fails without it)
 ```
 
 `.env` must contain `DOCS_DIR`, `DATABASE_URL`, `ANSWER_LLM_CHAIN` and the keys of the providers it lists,
